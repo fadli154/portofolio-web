@@ -17,19 +17,47 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
+const AUTH_TIMEOUT_MS = 4000;
+
 export default async function AdminDashboardPage() {
   const cookieStore = await cookies();
   const hasLocalCookie =
     cookieStore.get("fadli_admin_auth")?.value === "authenticated";
 
   let hasSupabaseUser = false;
-  const supabase = await createServerSupabaseClient();
-  if (supabase) {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (user) {
-      hasSupabaseUser = true;
+  const hasSupabaseAuthCookie = cookieStore
+    .getAll()
+    .some(
+      (cookie) =>
+        cookie.name.startsWith("sb-") && cookie.name.includes("auth-token")
+    );
+
+  if (!hasLocalCookie && hasSupabaseAuthCookie) {
+    const supabase = await createServerSupabaseClient();
+    if (supabase) {
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(() => {
+            reject(new Error("Supabase auth verification timed out"));
+          }, AUTH_TIMEOUT_MS);
+        });
+        const {
+          data: { user },
+        } = await Promise.race([supabase.auth.getUser(), timeoutPromise]);
+        if (user) {
+          hasSupabaseUser = true;
+        }
+      } catch (error) {
+        console.warn(
+          "[admin] Supabase session check failed or timed out:",
+          error instanceof Error ? error.message : "unknown"
+        );
+      } finally {
+        if (timeoutId !== undefined) {
+          clearTimeout(timeoutId);
+        }
+      }
     }
   }
 

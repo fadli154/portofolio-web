@@ -15,7 +15,7 @@
 | `AppFonts` | `src/app/fonts.ts` | `sansFont`, `monoFont`, `displayFont` -> `NextFont` | Konfigurasi font Geist Sans, Geist Mono, dan Inter Display. |
 | `Supabase Browser Client` | `src/lib/supabase/client.ts` | `createClient() -> SupabaseClient \| null` | Instance Supabase browser-side client dengan proteksi fallback jika env belum diset. |
 | `Supabase Server Client` | `src/lib/supabase/server.ts` | `createClient()`, `createPublicSupabaseClient()` | Instance Supabase server-side client (App Router cookies & public read). |
-| `Supabase Middleware` | `src/lib/supabase/middleware.ts` | `updateSession(request: NextRequest) -> Promise<NextResponse>` | Refresh auth token pada Next.js Edge middleware. |
+| `Supabase Middleware` | `src/lib/supabase/middleware.ts` | `updateSession(request: NextRequest) -> Promise<NextResponse>` | Gate auth `/admin` pada Edge middleware dengan fast-exit & timeout fail-safe 4 detik. |
 | `Site Profile & Fallbacks` | `src/data/site.ts` | `SITE_PROFILE`, `PROJECTS`, `EXPERIENCES`, `CERTIFICATES` | Master data statis lokal untuk profil, portofolio, dan sertifikat (seed data). |
 | `Creative Engine` | `src/engine/index.ts` | `bootEngine(opts)`, `destroyEngine()`, `scrollTo(target)` | Inisialisasi Lenis scroll, WebGL, reveal animations, dan interaksi pointer. |
 
