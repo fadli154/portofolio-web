@@ -68,7 +68,8 @@
 | Nama Service / Repo | Lokasi File (`Path`) | Method Utama (`Signature -> Return Type`) | Kegunaan Singkat (1 Kalimat) |
 | :--- | :--- | :--- | :--- |
 | `PortfolioRepository` | `src/lib/data/portfolio-repository.ts` | `getPortfolioSnapshot() -> Promise<PortfolioSnapshot>` | SSOT data portofolio (mengambil dari Supabase live dengan fallback ke data statis). |
-| `CmsPersistence` | `src/lib/data/cms-persistence.ts` | `saveProject(project), deleteProject(id), reorderProjects(ids)` | Service mutasi data admin CMS dengan sinkronisasi ke tabel Supabase. |
+| `CmsPersistence` | `src/lib/data/cms-persistence.ts` | `upsertCourseworkSession(s), deleteCourseworkSession(n)` -> `CmsMutationResult` | Service mutasi data admin CMS ke Supabase dengan error reporting & revalidasi ISR. |
+| `CmsCourseworkSync` | `src/lib/data/cms-coursework-sync.ts` | `fetchLiveCourseworkStatus(local), syncUnsyncedCourseworkSessions(list, nums)` | Cek sinkronisasi live `coursework_sessions` & `admin_users` lalu push sesi tertunda. |
 | `CertificatesRepo` | `src/lib/data/certificates.ts` | `mapCertificateRow(row: CertificateRow) -> CertificateItem` | Pemetaan dan normalisasi data sertifikasi dari database relasional Supabase. |
 | `CmsEducation` | `src/lib/data/cms-education.ts` | `loadEducationsClient(), upsertEducationItem(edu), deleteEducationItem(id)` | Service manajemen data linimasa pendidikan dengan sinkronisasi Supabase & Local Cache. |
 | `CmsInquiries` | `src/lib/data/cms-inquiries.ts` | `loadInquiriesClient(), upsertInquiryItem(inq), deleteInquiryItem(id)` | Service manajemen pesan kontak masuk & penawaran kolaborasi dengan status toggle. |

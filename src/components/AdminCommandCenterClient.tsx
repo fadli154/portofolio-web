@@ -18,6 +18,7 @@ import { AdminInquiriesManager } from "./admin/AdminInquiriesManager";
 
 import {
   loadCmsStoreClient,
+  saveCmsStoreClient,
   upsertCourseworkSession,
   deleteCourseworkSession,
   upsertProjectItem,
@@ -27,7 +28,13 @@ import {
   upsertExperienceItem,
   deleteExperienceItem,
   type CmsDynamicStore,
+  type CmsMutationResult,
 } from "@/lib/data/cms-persistence";
+import {
+  fetchLiveCourseworkStatus,
+  syncUnsyncedCourseworkSessions,
+  type CourseworkSyncStatus,
+} from "@/lib/data/cms-coursework-sync";
 import {
   loadEducationsClient,
   upsertEducationItem,
@@ -72,6 +79,28 @@ function AdminContent({
   const [educations, setEducations] = useState<EducationItem[]>(() => loadEducationsClient());
   const [inquiries, setInquiries] = useState<AdminInquiry[]>(() => loadInquiriesClient());
   const [categories, setCategories] = useState<CategoryItem[]>(() => loadCategoriesClient());
+  const [courseworkSync, setCourseworkSync] = useState<CourseworkSyncStatus | null>(null);
+  const [isSyncingPending, setIsSyncingPending] = useState(false);
+
+  const refreshCourseworkSync = useCallback(async () => {
+    const current = loadCmsStoreClient();
+    const status = await fetchLiveCourseworkStatus(current.courseworkSessions);
+    setCourseworkSync(status);
+    if (status.mergedSessions && status.mergedSessions.length > 0) {
+      const merged = status.mergedSessions;
+      setStore((prev) => {
+        const next: CmsDynamicStore = { ...prev, courseworkSessions: merged };
+        if (merged.length !== current.courseworkSessions.length) {
+          saveCmsStoreClient(next);
+        }
+        return next;
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshCourseworkSync();
+  }, [refreshCourseworkSync]);
 
   // Check login toast trigger
   useEffect(() => {
@@ -128,16 +157,37 @@ function AdminContent({
   };
 
   // Coursework handlers
-  const handleSaveCoursework = async (s: KwuSessionItem) => {
+  const handleSaveCoursework = async (s: KwuSessionItem): Promise<CmsMutationResult> => {
     const res = await upsertCourseworkSession(s);
     setStore(res.store);
-    return res.syncedToSupabase;
+    void refreshCourseworkSync();
+    return res;
   };
 
-  const handleDeleteCoursework = async (num: number) => {
+  const handleDeleteCoursework = async (num: number): Promise<CmsMutationResult> => {
     const res = await deleteCourseworkSession(num);
     setStore(res.store);
-    return res.syncedToSupabase;
+    void refreshCourseworkSync();
+    return res;
+  };
+
+  const handleSyncPendingCoursework = async () => {
+    setIsSyncingPending(true);
+    try {
+      const res = await syncUnsyncedCourseworkSessions(
+        store.courseworkSessions,
+        courseworkSync?.unsyncedNumbers ?? []
+      );
+      setStore(res.store);
+      await refreshCourseworkSync();
+      return {
+        syncedCount: res.syncedCount,
+        failedNumbers: res.failedNumbers,
+        lastError: res.lastError,
+      };
+    } finally {
+      setIsSyncingPending(false);
+    }
   };
 
   // Projects handlers
@@ -262,6 +312,9 @@ function AdminContent({
             sessions={store.courseworkSessions}
             onSaveSession={handleSaveCoursework}
             onDeleteSession={handleDeleteCoursework}
+            syncStatus={courseworkSync}
+            isSyncingPending={isSyncingPending}
+            onSyncPending={handleSyncPendingCoursework}
           />
         )}
 

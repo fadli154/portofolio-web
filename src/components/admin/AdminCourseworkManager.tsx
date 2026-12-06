@@ -2,16 +2,19 @@
 
 import React, { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   BookOpen,
   Image as ImageIcon,
   Pencil,
   Plus,
+  RefreshCw,
   Save,
   Trash2,
   X,
   ExternalLink,
 } from "lucide-react";
 import type { KwuSessionItem } from "@/data/site";
+import type { CourseworkSyncStatus } from "@/lib/data/cms-coursework-sync";
 import MagicBento, { type MagicBentoItem } from "@/components/MagicBento";
 import { playMechanicalClick } from "@/lib/audio/sound-effects";
 import { useAdminToast } from "./AdminToastProvider";
@@ -21,14 +24,28 @@ import { CourseworkFormModal } from "./forms/CourseworkFormModal";
 
 interface AdminCourseworkManagerProps {
   sessions: KwuSessionItem[];
-  onSaveSession: (session: KwuSessionItem) => Promise<boolean>;
-  onDeleteSession: (sessionNumber: number) => Promise<boolean>;
+  onSaveSession: (
+    session: KwuSessionItem
+  ) => Promise<{ syncedToSupabase: boolean; errorMessage?: string }>;
+  onDeleteSession: (
+    sessionNumber: number
+  ) => Promise<{ syncedToSupabase: boolean; errorMessage?: string }>;
+  syncStatus?: CourseworkSyncStatus | null;
+  isSyncingPending?: boolean;
+  onSyncPending?: () => Promise<{
+    syncedCount: number;
+    failedNumbers: number[];
+    lastError?: string;
+  }>;
 }
 
 export function AdminCourseworkManager({
   sessions,
   onSaveSession,
   onDeleteSession,
+  syncStatus,
+  isSyncingPending = false,
+  onSyncPending,
 }: AdminCourseworkManagerProps) {
   const { showToast } = useAdminToast();
   const [editingSession, setEditingSession] = useState<KwuSessionItem | null>(null);
@@ -75,14 +92,23 @@ export function AdminCourseworkManager({
 
   const handleSaveModal = async (updatedSession: KwuSessionItem) => {
     setIsSaving(true);
-    const success = await onSaveSession(updatedSession);
+    const result = await onSaveSession(updatedSession);
     setIsSaving(false);
 
-    showToast({
-      title: isCreatingNew ? "Sesi Ditambahkan" : "Perubahan Disimpan",
-      description: `Pertemuan ${updatedSession.number} berhasil diperbarui di Supabase.`,
-      variant: success ? "success" : "info",
-    });
+    if (result.syncedToSupabase) {
+      showToast({
+        title: isCreatingNew ? "Sesi Ditambahkan" : "Perubahan Disimpan",
+        description: `Pertemuan ${updatedSession.number} berhasil disimpan ke Supabase.`,
+        variant: "success",
+      });
+    } else {
+      showToast({
+        title: "Gagal Sinkron ke Supabase",
+        description: `Tersimpan di lokal browser saja. ${result.errorMessage || "Periksa sesi login & tabel public.admin_users."}`,
+        variant: "error",
+        duration: 6500,
+      });
+    }
     setEditingSession(null);
     setIsCreatingNew(false);
   };
@@ -93,12 +119,43 @@ export function AdminCourseworkManager({
     setDeleteTargetNumber(null);
     playMechanicalClick(650);
 
-    await onDeleteSession(num);
-    showToast({
-      title: "Pertemuan Dihapus",
-      description: `Sesi perkuliahan Pertemuan ${num} berhasil dihapus dari sistem.`,
-      variant: "error",
-    });
+    const result = await onDeleteSession(num);
+    if (result.syncedToSupabase) {
+      showToast({
+        title: "Pertemuan Dihapus",
+        description: `Pertemuan ${num} berhasil dihapus dari Supabase dan CMS.`,
+        variant: "info",
+      });
+    } else {
+      showToast({
+        title: "Hanya Dihapus di Lokal",
+        description: `Gagal menghapus di Supabase: ${result.errorMessage || "Periksa sesi login & tabel public.admin_users."}`,
+        variant: "warning",
+        duration: 6500,
+      });
+    }
+  };
+
+  const handleSyncPendingClick = async () => {
+    if (!onSyncPending || isSyncingPending) return;
+    playMechanicalClick(720);
+    const res = await onSyncPending();
+    if (res.failedNumbers.length === 0 && res.syncedCount > 0) {
+      showToast({
+        title: "Sinkronisasi Supabase Berhasil",
+        description: `${res.syncedCount} pertemuan lokal berhasil dikirim ke Supabase.`,
+        variant: "success",
+      });
+    } else {
+      showToast({
+        title: "Sinkronisasi Gagal",
+        description:
+          res.lastError ||
+          `Gagal menyinkronkan Pertemuan ${res.failedNumbers.join(", ")}.`,
+        variant: "error",
+        duration: 6500,
+      });
+    }
   };
 
   // Adaptive MagicBento items matching the 3-color palette (Black, White, #c4e22e)
@@ -198,7 +255,11 @@ export function AdminCourseworkManager({
             Kuliah & Absensi (K-1)
           </h2>
           <p className="mt-1 font-sans text-xs sm:text-sm text-white/60">
-            Total {sessions.length} sesi perkuliahan terdata di Supabase PostgreSQL.
+            Total {sessions.length} sesi di CMS
+            {syncStatus?.liveCount !== null && syncStatus?.liveCount !== undefined
+              ? ` · ${syncStatus.liveCount} tersinkron di Supabase`
+              : ""}
+            .
           </p>
         </div>
         <button
@@ -210,6 +271,50 @@ export function AdminCourseworkManager({
           <span>Tambah Pertemuan</span>
         </button>
       </div>
+
+      {syncStatus &&
+        (!syncStatus.hasAuthSession ||
+          syncStatus.isAdminRegistered === false ||
+          syncStatus.unsyncedNumbers.length > 0) && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-400/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                {!syncStatus.hasAuthSession && (
+                  <p className="font-medium text-amber-200">
+                    Sesi Supabase Auth tidak aktif — perubahan hanya tersimpan di lokal browser. Silakan logout dan login ulang.
+                  </p>
+                )}
+                {syncStatus.hasAuthSession && syncStatus.isAdminRegistered === false && (
+                  <p className="font-medium text-amber-200">
+                    Akun login ({syncStatus.authEmail || "terautentikasi"}) belum terdaftar di tabel{" "}
+                    <code className="font-mono text-white">public.admin_users</code>, sehingga RLS Supabase menolak penyimpanan data.
+                  </p>
+                )}
+                {syncStatus.unsyncedNumbers.length > 0 && (
+                  <p className="text-amber-100/80">
+                    Pertemuan belum tersinkron ke Supabase:{" "}
+                    <span className="font-mono font-semibold text-white">
+                      Pertemuan {syncStatus.unsyncedNumbers.join(", ")}
+                    </span>
+                    .
+                  </p>
+                )}
+              </div>
+            </div>
+            {syncStatus.unsyncedNumbers.length > 0 && onSyncPending && (
+              <button
+                type="button"
+                onClick={handleSyncPendingClick}
+                disabled={isSyncingPending}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-300 px-3.5 py-2 font-mono text-[11px] font-bold text-[#111213] hover:bg-amber-200 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncingPending ? "animate-spin" : ""}`} />
+                <span>{isSyncingPending ? "Menyinkronkan..." : "Sinkronkan ke Supabase"}</span>
+              </button>
+            )}
+          </div>
+        )}
 
       {/* Adaptive MagicBento Grid */}
       <MagicBento

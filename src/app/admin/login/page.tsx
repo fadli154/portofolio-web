@@ -38,6 +38,19 @@ export default function AdminLoginPage() {
             setLoading(false);
             return;
           }
+
+          const { data: adminRecord } = await supabase
+            .from("admin_users")
+            .select("id")
+            .maybeSingle();
+          if (!adminRecord) {
+            await supabase.auth.signOut();
+            setErrorMsg(
+              "Akun ini berhasil login ke Supabase Auth, tetapi belum terdaftar di tabel public.admin_users sehingga RLS menolak penyimpanan data. Gunakan akun owner terdaftar atau tambahkan akun ini ke public.admin_users."
+            );
+            setLoading(false);
+            return;
+          }
         }
       }
 

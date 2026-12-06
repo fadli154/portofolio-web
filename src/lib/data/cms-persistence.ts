@@ -23,6 +23,63 @@ export interface CmsDynamicStore {
   updatedAt: string;
 }
 
+export interface CmsMutationResult {
+  syncedToSupabase: boolean;
+  errorMessage?: string;
+  store: CmsDynamicStore;
+}
+
+function normalizeAttendanceStatus(
+  status?: string
+): "Hadir" | "Izin" | "Sakit" | "Belum Dimulai" {
+  if (status === "Izin" || status === "Sakit" || status === "Belum Dimulai") {
+    return status;
+  }
+  if (status === "Dispensasi Lomba") {
+    return "Izin";
+  }
+  return "Hadir";
+}
+
+function formatSupabaseWriteError(error: { code?: string; message?: string }): string {
+  const msg = error.message || "Gagal menyimpan ke Supabase.";
+  if (error.code === "42501" || msg.toLowerCase().includes("row-level security")) {
+    return "Ditolak RLS Supabase: pastikan akun login Anda terdaftar di tabel public.admin_users.";
+  }
+  return msg;
+}
+
+async function runSupabaseMutation(
+  store: CmsDynamicStore,
+  label: string,
+  mutate: (client: NonNullable<ReturnType<typeof createClient>>) => Promise<{ error: { code?: string; message?: string } | null }>
+): Promise<CmsMutationResult> {
+  if (!isSupabaseConfigured()) {
+    return { syncedToSupabase: false, errorMessage: "Supabase belum dikonfigurasi.", store };
+  }
+  try {
+    const supabase = createClient();
+    if (!supabase) {
+      return { syncedToSupabase: false, errorMessage: "Client Supabase gagal diinisialisasi.", store };
+    }
+    const { error } = await mutate(supabase);
+    if (error) {
+      console.error(`[CMS] ${label} failed:`, error);
+      return { syncedToSupabase: false, errorMessage: formatSupabaseWriteError(error), store };
+    }
+    if (typeof window !== "undefined") {
+      fetch("/api/revalidate", { method: "POST" }).catch(() => {});
+    }
+    return { syncedToSupabase: true, store };
+  } catch (err) {
+    return {
+      syncedToSupabase: false,
+      errorMessage: err instanceof Error ? err.message : "Gagal menghubungi Supabase.",
+      store,
+    };
+  }
+}
+
 export function getDefaultCmsStore(): CmsDynamicStore {
   return {
     experiences: EXPERIENCES,
@@ -166,15 +223,17 @@ export function saveCmsStoreClient(nextStore: CmsDynamicStore): void {
  */
 export async function upsertCourseworkSession(
   session: KwuSessionItem
-): Promise<{ syncedToSupabase: boolean; store: CmsDynamicStore }> {
+): Promise<CmsMutationResult> {
+  const normalizedSession: KwuSessionItem = {
+    ...session,
+    attendanceStatus: normalizeAttendanceStatus(session.attendanceStatus),
+  };
   const current = loadCmsStoreClient();
-  const existsIdx = current.courseworkSessions.findIndex(
-    (s) => s.number === session.number
-  );
+  const existsIdx = current.courseworkSessions.findIndex((s) => s.number === normalizedSession.number);
   const updatedSessions =
     existsIdx >= 0
-      ? current.courseworkSessions.map((s, i) => (i === existsIdx ? session : s))
-      : [...current.courseworkSessions, session];
+      ? current.courseworkSessions.map((s, i) => (i === existsIdx ? normalizedSession : s))
+      : [...current.courseworkSessions, normalizedSession];
 
   const nextStore: CmsDynamicStore = {
     ...current,
@@ -183,71 +242,44 @@ export async function upsertCourseworkSession(
   };
   saveCmsStoreClient(nextStore);
 
-  if (isSupabaseConfigured()) {
-    try {
-      const supabase = createClient();
-      if (supabase) {
-        const { error } = await supabase.from("coursework_sessions").upsert(
-          {
-            session_number: session.number,
-            code: session.code,
-            title_id: session.titleId,
-            title_en: session.titleEn || session.titleId,
-            desc_id: session.descId,
-            desc_en: session.descEn || session.descId,
-            session_date: session.sessionDate || "2026",
-            attendance_status: session.attendanceStatus || "Hadir",
-            attendance_proof_url: session.attendanceProofUrl || null,
-            task_title: session.taskTitle || "",
-            task_description: session.taskDescription || "",
-            task_url: session.taskUrl || "",
-            task_status: session.taskStatus || "Selesai",
-            sort_order: session.number,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "session_number" }
-        );
-        if (!error) {
-          return { syncedToSupabase: true, store: nextStore };
-        }
-      }
-    } catch {
-      // Fallback to local store
-    }
-  }
-
-  return { syncedToSupabase: false, store: nextStore };
+  return runSupabaseMutation(nextStore, "upsert coursework_sessions", async (supabase) =>
+    supabase.from("coursework_sessions").upsert(
+      {
+        session_number: normalizedSession.number,
+        code: normalizedSession.code,
+        title_id: normalizedSession.titleId,
+        title_en: normalizedSession.titleEn || normalizedSession.titleId,
+        desc_id: normalizedSession.descId,
+        desc_en: normalizedSession.descEn || normalizedSession.descId,
+        session_date: normalizedSession.sessionDate || "2026",
+        attendance_status: normalizeAttendanceStatus(normalizedSession.attendanceStatus),
+        attendance_proof_url: normalizedSession.attendanceProofUrl || null,
+        task_title: normalizedSession.taskTitle || "",
+        task_description: normalizedSession.taskDescription || "",
+        task_url: normalizedSession.taskUrl || "",
+        task_status: normalizedSession.taskStatus || "Selesai",
+        sort_order: normalizedSession.number,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "session_number" }
+    )
+  );
 }
 
 export async function deleteCourseworkSession(
   sessionNumber: number
-): Promise<{ syncedToSupabase: boolean; store: CmsDynamicStore }> {
+): Promise<CmsMutationResult> {
   const current = loadCmsStoreClient();
   const nextStore: CmsDynamicStore = {
     ...current,
-    courseworkSessions: current.courseworkSessions.filter(
-      (s) => s.number !== sessionNumber
-    ),
+    courseworkSessions: current.courseworkSessions.filter((s) => s.number !== sessionNumber),
     updatedAt: new Date().toISOString(),
   };
   saveCmsStoreClient(nextStore);
 
-  if (isSupabaseConfigured()) {
-    try {
-      const supabase = createClient();
-      if (supabase) {
-        await supabase
-          .from("coursework_sessions")
-          .delete()
-          .eq("session_number", sessionNumber);
-        return { syncedToSupabase: true, store: nextStore };
-      }
-    } catch {
-      // Fallback
-    }
-  }
-
-  return { syncedToSupabase: false, store: nextStore };
+  return runSupabaseMutation(nextStore, "delete coursework_sessions", async (supabase) =>
+    supabase.from("coursework_sessions").delete().eq("session_number", sessionNumber)
+  );
 }
 
 /**

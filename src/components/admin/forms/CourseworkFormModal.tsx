@@ -21,9 +21,9 @@ export interface CourseworkFormModalProps {
 
 const ATTENDANCE_OPTIONS = [
   { value: "Hadir", label: "Hadir ✓" },
-  { value: "Dispensasi Lomba", label: "Dispensasi Lomba Nasional" },
-  { value: "Izin", label: "Izin Akademik" },
-  { value: "Alpa", label: "Alpa" },
+  { value: "Izin", label: "Izin / Dispensasi" },
+  { value: "Sakit", label: "Sakit" },
+  { value: "Belum Dimulai", label: "Belum Dimulai" },
 ];
 
 const TASK_STATUS_OPTIONS = [
@@ -151,7 +151,7 @@ export function CourseworkFormModal({
               }
               options={ATTENDANCE_OPTIONS}
               placeholder="Status presensi..."
-              allowCustom={true}
+              allowCustom={false}
               required={true}
             />
           </div>

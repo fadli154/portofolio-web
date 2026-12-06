@@ -57,10 +57,7 @@ function mapCourseworkSessionRow(
   const fallback = fallbackSessions.find((s) => s.number === row.session_number);
   const ext = row.session_number === 9 ? "jpg" : "png";
   const staticProof = `/coursework/proof-session-${row.session_number}.${ext}`;
-  const proof =
-    row.attendance_proof_url && !row.attendance_proof_url.startsWith("data:image")
-      ? row.attendance_proof_url
-      : staticProof;
+  const proof = row.attendance_proof_url || staticProof;
 
   return {
     id: row.id || fallback?.id || `kwu-${String(row.session_number).padStart(2, "0")}`,
